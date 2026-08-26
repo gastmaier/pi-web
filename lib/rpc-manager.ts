@@ -172,8 +172,12 @@ class PlainTextTheme extends Theme {
 const PLAIN_TEXT_THEME = new PlainTextTheme();
 const CUSTOM_UI_KEYBINDINGS = new TuiKeybindingsManager(TUI_KEYBINDINGS);
 
-function withExtensionTools(session: AgentSessionLike, toolNames: string[]): string[] {
-  if (toolNames.length === 0) return [];
+function withExtensionTools(
+  session: AgentSessionLike,
+  toolNames: string[],
+  includeExtensionTools = toolNames.length > 0,
+): string[] {
+  if (!includeExtensionTools) return [];
 
   const codingToolNames = new Set(CODING_TOOL_NAMES);
   const selectedToolNames = resolveShellTools(toolNames, session.settingsManager.getDefaultTools());
@@ -183,6 +187,11 @@ function withExtensionTools(session: AgentSessionLike, toolNames: string[]): str
     .filter((name) => !codingToolNames.has(name));
 
   return [...new Set([...selectedToolNames, ...extensionToolNames])];
+}
+
+function configuredDefaultToolSelection(session: AgentSessionLike): string[] | undefined {
+  const configuredTools = session.settingsManager.getDefaultTools();
+  return configuredTools === undefined ? undefined : withExtensionTools(session, configuredTools, true);
 }
 
 // ============================================================================
@@ -405,6 +414,12 @@ export class AgentSessionWrapper {
   setActiveToolSelection(toolNames: string[]): void {
     this.inner.setActiveToolsByName(withExtensionTools(this.inner, toolNames));
     this.applyExactSystemPrompt();
+  }
+
+  private restoreToolSelection(toolNames: string[]): void {
+    this.inner.setActiveToolsByName(
+      configuredDefaultToolSelection(this.inner) ?? withExtensionTools(this.inner, toolNames),
+    );
   }
 
   private emit(event: AgentEvent): void {
@@ -871,7 +886,7 @@ export class AgentSessionWrapper {
         this.resetExtensionWidgetsForReload();
         this.syncProjectTrust();
         await this.inner.reload();
-        this.setActiveToolSelection(activeToolNames);
+        this.restoreToolSelection(activeToolNames);
         if (typeof this.inner.bindExtensions !== "function") {
           this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
         }
@@ -1539,6 +1554,7 @@ export class AgentSessionWrapper {
       },
       switchSession: async () => ({ cancelled: true }),
       reload: async () => {
+        const activeToolNames = this.inner.getActiveToolNames();
         this.extensionStatuses.clear();
         this.resetExtensionWidgetsForReload();
         this.syncProjectTrust();
@@ -1547,6 +1563,7 @@ export class AgentSessionWrapper {
             this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
           },
         });
+        this.restoreToolSelection(activeToolNames);
         this.applyExactSystemPrompt();
       },
     };
@@ -2007,11 +2024,12 @@ export async function startRpcSession(
     );
     if (persistedPreferences.modelDefaultChanged) invalidateModelsCache();
 
-    // If specific tool names were requested (non-empty), set the active tools to the
-    // requested builtin coding tools PLUS all extension/package tools, so installed
-    // extensions stay usable in Pi Web just like in the `pi` CLI.
+    // Respect pi defaultTools list, including an empty list.
+    // Otherwise retain the requested or restored tool selection.
     if (!subagentResources && !chatOnly) {
-      inner.setActiveToolsByName(withExtensionTools(inner, selectedToolNames ?? inner.getActiveToolNames()));
+      inner.setActiveToolsByName(
+        configuredDefaultToolSelection(inner) ?? withExtensionTools(inner, selectedToolNames ?? inner.getActiveToolNames()),
+      );
     }
 
     const exactSystemPrompt = chatOnly

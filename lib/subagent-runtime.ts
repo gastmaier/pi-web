@@ -201,9 +201,13 @@ export function createSubagentController(
       const extensionToolNames = profile.loadExtensions
         ? services.resourceLoader.getExtensions().extensions.flatMap((extension) => [...extension.tools.keys()])
         : [];
+      const configuredDefaults = settingsManager.getDefaultTools();
+      const effectiveProfileTools = configuredDefaults !== undefined
+        ? profile.tools.filter((tool) => configuredDefaults.includes(tool))
+        : profile.tools;
       const activeTools = resolveShellTools(
-        withSubagentExtensionTools(profile.tools, extensionToolNames),
-        settingsManager.getDefaultTools(),
+        withSubagentExtensionTools(effectiveProfileTools, extensionToolNames),
+        configuredDefaults,
       );
 
       const sessionManager = SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
